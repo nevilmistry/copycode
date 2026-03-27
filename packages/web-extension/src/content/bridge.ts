@@ -51,12 +51,40 @@ window.addEventListener("message", (event) => {
             toolbarState,
           },
           "*",
-        );
-      },
+          );
+        },
     );
   }
 
   if (event.data?.type === "__REACT_GRAB_TOOLBAR_STATE_SAVE__") {
     chrome.storage.local.set({ react_grab_toolbar_state: event.data.state });
+  }
+
+  if (event.data?.type === "__REACT_GRAB_ADD_TO_BUCKET__") {
+    chrome.runtime.sendMessage({
+      type: "ADD_TO_BUCKET",
+      content: event.data.content,
+    });
+  }
+
+  if (event.data?.type === "__REACT_GRAB_COPY_ALL_BUCKET__") {
+    chrome.storage.local.get(["react_grab_bucket"], (result) => {
+      const items = result.react_grab_bucket || [];
+      if (items.length === 0) return;
+
+      const combined = items.map((item: any, index: number) => {
+        return `--- Component ${index + 1} (${item.title || item.url}) ---\n${item.content}`;
+      }).join("\n\n");
+
+      const prompt = `I have collected the following React component contexts from my website. Please use them as context for my request:\n\n${combined}`;
+      
+      // We use a temporary textarea to copy to clipboard from the ISOLATED world
+      const textarea = document.createElement("textarea");
+      textarea.value = prompt;
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand("copy");
+      document.body.removeChild(textarea);
+    });
   }
 });

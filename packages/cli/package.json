@@ -17,7 +17,7 @@
   },
   "scripts": {
     "dev": "tsup --watch",
-    "build": "rm -rf dist && NODE_ENV=production tsup",
+    "build": "cross-env NODE_ENV=production tsup --clean",
     "test": "vitest run",
     "test:watch": "vitest"
   },

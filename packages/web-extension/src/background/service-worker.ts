@@ -1,4 +1,5 @@
 const STORAGE_KEY = "react_grab_enabled";
+const BUCKET_STORAGE_KEY = "react_grab_bucket";
 
 const getGlobalEnabled = async (): Promise<boolean> => {
   const result = await chrome.storage.local.get(STORAGE_KEY);
@@ -25,13 +26,37 @@ const updateActionIcon = async (
   }
 };
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "GET_STATE") {
     getGlobalEnabled().then((enabled) => {
       sendResponse({ enabled });
     });
     return true;
   }
+
+  if (message.type === "ADD_TO_BUCKET") {
+    const newItem = {
+      id: crypto.randomUUID(),
+      content: message.content,
+      timestamp: Date.now(),
+      url: sender.tab?.url,
+      title: sender.tab?.title,
+    };
+
+    chrome.storage.local.get([BUCKET_STORAGE_KEY], (result) => {
+      const bucket = result[BUCKET_STORAGE_KEY] || [];
+      const updatedBucket = [newItem, ...bucket];
+      chrome.storage.local.set({ [BUCKET_STORAGE_KEY]: updatedBucket }, () => {
+        // Open side panel if supported
+        if (chrome.sidePanel && sender.tab?.id) {
+          chrome.sidePanel.open({ tabId: sender.tab.id });
+        }
+        sendResponse({ success: true });
+      });
+    });
+    return true;
+  }
+
   return false;
 });
 

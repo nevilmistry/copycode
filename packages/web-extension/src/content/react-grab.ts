@@ -1,10 +1,12 @@
+import { openPlugin } from "react-grab";
 import { init } from "react-grab/core";
-import type { Options, ReactGrabAPI } from "react-grab";
+import type { Options, Plugin, ReactGrabAPI } from "react-grab";
 import TurndownService from "turndown";
 import {
   LOCALHOST_INIT_DELAY_MS,
   STATE_QUERY_TIMEOUT_MS,
 } from "../constants.js";
+import { formatAiContext } from "../utils/format-ai-context.js";
 
 declare global {
   interface Window {
@@ -30,6 +32,52 @@ let extensionApi: ReactGrabAPI | null = null;
 let lastToolbarState: ToolbarState | null = null;
 let isApplyingExternalState = false;
 let stateChangeUnsubscribe: (() => void) | null = null;
+
+const openInEditorPlugin: Plugin = {
+  ...openPlugin,
+  actions:
+    openPlugin.actions?.map((action) => {
+      if (action.id !== "open") {
+        return action;
+      }
+
+      return {
+        ...action,
+        label: "Open in editor",
+      };
+    }) ?? [],
+};
+
+const bucketPlugin: Plugin = {
+  name: "Bucket",
+  actions: [
+    {
+      id: "add-to-bucket",
+      label: "Add to Bucket",
+      onAction: async (context) => {
+        const api = getActiveApi();
+        if (!api) return;
+
+        const content = await api.getContent(context.elements);
+        window.postMessage(
+          { type: "__REACT_GRAB_ADD_TO_BUCKET__", content },
+          "*",
+        );
+        context.performWithFeedback(async () => true);
+        context.hideContextMenu();
+      },
+    },
+    {
+      id: "copy-all-bucket",
+      label: "Copy All Bucket",
+      onAction: async (context) => {
+        window.postMessage({ type: "__REACT_GRAB_COPY_ALL_BUCKET__" }, "*");
+        context.performWithFeedback(async () => true);
+        context.hideContextMenu();
+      },
+    },
+  ],
+};
 
 const handleToolbarStateFromApi = (toolbarState: ToolbarState | null): void => {
   if (isApplyingExternalState) return;
@@ -59,22 +107,72 @@ const subscribeToStateChanges = (api: ReactGrabAPI): void => {
   });
 };
 
-const createExtensionApi = (): ReactGrabAPI => {
-  const options: Options = { enabled: true };
+const registerExtensionPlugins = (api: ReactGrabAPI): void => {
+  api.registerPlugin(openInEditorPlugin);
+  api.registerPlugin(bucketPlugin);
+};
 
-  if (!isLocalhost) {
-    options.getContent = (elements) => {
-      const combinedHtml = elements
-        .map((element) => element.outerHTML)
-        .join("\n\n");
-      return turndownService.turndown(combinedHtml);
-    };
-  }
+const createExtensionApi = (): ReactGrabAPI => {
+  const options: Options = {
+    enabled: true,
+    getContent: async (elements) => {
+      const api = getActiveApi();
+      const contents = await Promise.all(
+        elements.map(async (element) => {
+          const html = element.outerHTML;
+          const markdown = turndownService.turndown(html);
+          
+          if (api) {
+            let componentName: string | null = null;
+            let filePath: string | null = null;
+            let lineNumber: number | null = null;
+
+            let sourceInfo = await api.getSource(element);
+            
+            // Try parent elements if sourceInfo is not found for the current element
+            let currentParent = element.parentElement;
+            while (!sourceInfo && currentParent) {
+              sourceInfo = await api.getSource(currentParent);
+              currentParent = currentParent.parentElement;
+            }
+
+            if (sourceInfo) {
+              componentName = sourceInfo.componentName;
+              filePath = sourceInfo.filePath;
+              lineNumber = sourceInfo.lineNumber;
+            }
+
+            if (!componentName) {
+              componentName = api.getDisplayName(element);
+            }
+
+            // Get the React stack context (JSX-like structure)
+            const stackContext = await api.getStackContext(element);
+            return formatAiContext({
+              componentName,
+              filePath,
+              html,
+              lineNumber,
+              markdown,
+              pageTitle: document.title,
+              pageUrl: window.location.href,
+              stackContext,
+            });
+          }
+          
+          return markdown;
+        })
+      );
+      return contents.join("\n\n---\n\n");
+    },
+  };
 
   const api = init(options);
   extensionApi = api;
   window.__REACT_GRAB__ = api;
   subscribeToStateChanges(api);
+  registerExtensionPlugins(api);
+
   return api;
 };
 
@@ -98,7 +196,7 @@ const initializeReactGrab = (): Promise<ReactGrabAPI | null> => {
           resolve(delayedApi);
           return;
         }
-        resolve(null);
+        resolve(createExtensionApi());
       }, LOCALHOST_INIT_DELAY_MS);
     });
   }
@@ -117,6 +215,7 @@ window.addEventListener("react-grab:init", (event) => {
   extensionApi = pageApi;
   window.__REACT_GRAB__ = pageApi;
   subscribeToStateChanges(pageApi);
+  registerExtensionPlugins(pageApi);
 });
 
 const handleToggle = async (enabled: boolean): Promise<void> => {

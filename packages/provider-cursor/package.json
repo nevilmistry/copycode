@@ -30,7 +30,7 @@
   },
   "scripts": {
     "dev": "tsup --watch",
-    "build": "rm -rf dist && NODE_ENV=production tsup"
+    "build": "cross-env NODE_ENV=production tsup --clean"
   },
   "dependencies": {
     "@react-grab/relay": "workspace:*",

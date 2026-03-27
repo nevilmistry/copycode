@@ -24,6 +24,9 @@
     "service_worker": "src/background/service-worker.ts",
     "type": "module"
   },
+  "side_panel": {
+    "default_path": "src/sidepanel.html"
+  },
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
@@ -38,5 +41,5 @@
     }
   ],
   "host_permissions": ["<all_urls>"],
-  "permissions": ["storage"]
+  "permissions": ["storage", "sidePanel", "tabs"]
 }
